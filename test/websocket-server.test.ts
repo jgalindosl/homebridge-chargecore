@@ -108,7 +108,7 @@ describe('ChargeCoreWssServer', () => {
     ]);
     await expect(telemetry).resolves.toMatchObject({
       chargerId: 'ocpp-charger',
-      name: 'chargecore',
+      name: 'Chargecore',
       state: 'unknown',
       fault: false,
     });

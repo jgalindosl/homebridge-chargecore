@@ -56,27 +56,32 @@ describe('ChargeCorePlatform', () => {
 
     expect(api.registerPlatformAccessories).not.toHaveBeenCalled();
     expect(matter.registerPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [
-      expect.objectContaining({ UUID: matter.uuid.generate('garage:matter'), displayName: DEVICE_NAME }),
+      expect.objectContaining({ UUID: matter.uuid.generate('garage:composed'), displayName: DEVICE_NAME }),
     ]);
-    const uuid = matter.uuid.generate('garage:matter');
+    const uuid = matter.uuid.generate('garage:composed');
     expect(matter.updateAccessoryState).toHaveBeenCalledWith(uuid, 'electricalPowerMeasurement', {
       activePower: 7_400_000,
-    });
+    }, 'outlet');
     expect(matter.updateAccessoryState).toHaveBeenCalledWith(uuid, 'electricalEnergyMeasurement', {
       cumulativeEnergyImported: { energy: 3_500_000 },
-    });
+    }, 'outlet');
 
     emitTelemetry(telemetry({ powerW: 3_700 }));
     await flush();
     expect(matter.registerPlatformAccessories).toHaveBeenCalledTimes(1);
     expect(matter.updateAccessoryState).toHaveBeenCalledWith(uuid, 'electricalPowerMeasurement', {
       activePower: 3_700_000,
-    });
+    }, 'outlet');
   });
 
   it('re-registers cached Matter chargers with handlers at launch', async () => {
     const matter = createMatterApi();
     const cached = {
+      UUID: matter.uuid.generate('garage:composed'),
+      displayName: DEVICE_NAME,
+      context: { chargerId: 'garage' },
+    } as unknown as MatterAccessory;
+    const flatOutlet = {
       UUID: matter.uuid.generate('garage:matter'),
       displayName: DEVICE_NAME,
       context: { chargerId: 'garage' },
@@ -92,13 +97,14 @@ describe('ChargeCorePlatform', () => {
       platform.configureMatterAccessory(cached);
       platform.configureMatterAccessory(orphan);
       platform.configureMatterAccessory(evse);
+      platform.configureMatterAccessory(flatOutlet);
     });
 
-    expect(matter.unregisterPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [orphan, evse]);
+    expect(matter.unregisterPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [orphan, evse, flatOutlet]);
     expect(matter.registerPlatformAccessories).toHaveBeenCalledTimes(1);
     const [registered] = matter.registerPlatformAccessories.mock.calls[0]![2];
     expect(registered).toMatchObject({ UUID: cached.UUID, context: { chargerId: 'garage' } });
-    expect(registered?.handlers?.onOff?.on).toBeTypeOf('function');
+    expect(registered?.parts?.[0]?.handlers?.onOff?.on).toBeTypeOf('function');
   });
 
   it('replaces a cached EVSE with an outlet before telemetry arrives', async () => {
@@ -112,10 +118,10 @@ describe('ChargeCorePlatform', () => {
 
     expect(matter.unregisterPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [evse]);
     expect(matter.updateAccessoryState).toHaveBeenCalledWith(
-      matter.uuid.generate('garage:matter'), 'bridgedDeviceBasicInformation', { reachable: false },
+      matter.uuid.generate('garage:composed'), 'bridgedDeviceBasicInformation', { reachable: false }, undefined,
     );
     expect(matter.registerPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [
-      expect.objectContaining({ UUID: matter.uuid.generate('garage:matter'), displayName: 'Garage' }),
+      expect.objectContaining({ UUID: matter.uuid.generate('garage:composed'), displayName: 'Garage' }),
     ]);
   });
 
@@ -126,7 +132,7 @@ describe('ChargeCorePlatform', () => {
 
     expect(api.unregisterPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
     expect(matter.registerPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [
-      expect.objectContaining({ UUID: matter.uuid.generate('garage:matter') }),
+      expect.objectContaining({ UUID: matter.uuid.generate('garage:composed') }),
     ]);
   });
 

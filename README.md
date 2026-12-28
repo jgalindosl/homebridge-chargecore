@@ -30,9 +30,9 @@ The following Chargecore devices have been tested with this plugin
 
 Enable **Matter** on the bridge running ChargeCore and pair it with Apple Home using the **Matter pairing code**. ChargeCore is Matter-only. [Homebridge UI 5.28.0 and later](https://github.com/homebridge/homebridge/wiki/Matter-Plugins#declaring-supported-transports) defaults new ChargeCore child bridges to Matter on and HAP off. Check the settings on existing bridges. Leave HAP enabled if other plugins on that bridge need it.
 
-Each charger appears as one **On/Off Outlet**. Turn it on to start a charging session and off to stop it. The outlet stays on during a suspended session. A charger that stops sending telemetry becomes unreachable after `offlineAfterSeconds`.
+Each charger appears as one **On/Off Outlet**, published as a part of a bridged device. Turn it on to start a charging session and off to stop it. The outlet stays on during a suspended session. A charger that stops sending telemetry becomes unreachable after `offlineAfterSeconds`.
 
-The outlet itself publishes both measurement clusters from OCPP `MeterValues`.
+The outlet part publishes both measurement clusters from OCPP `MeterValues`.
 
 - `ElectricalPowerMeasurement` reports live power, voltage and current in mW, mV and mA.
 - `ElectricalEnergyMeasurement` reports cumulative imported energy in mWh when it changes, at most once every 30 seconds.
@@ -41,7 +41,7 @@ The outlet type allows compatible controllers to show live watts on the same til
 
 ### Upgrading
 
-ChargeCore removes its cached HAP accessories and replaces Matter EV charger (EVSE) endpoints with outlets. Existing Matter outlets keep their identifiers. Check scenes and automations that referenced the old devices. The HAP vehicle contact sensor and EVSE mode controls are gone. Remove `exposeVehicleSensor` from older configurations and use `autoStartOnConnect` to control automatic charging.
+ChargeCore removes its cached HAP accessories and replaces Matter EV charger (EVSE) endpoints and earlier flat outlets with the new outlet. It gets a new identifier, so set its room again and check scenes and automations that referenced the old devices. The HAP vehicle contact sensor and EVSE mode controls are gone. Remove `exposeVehicleSensor` from older configurations and use `autoStartOnConnect` to control automatic charging.
 
 ## Requirements
 

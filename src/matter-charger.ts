@@ -14,6 +14,10 @@ type PowerMeasurement = Partial<ClusterStateMap['electricalPowerMeasurement']>;
 // they are reported at a measured cadence rather than on every meter sample.
 export const ENERGY_REPORT_INTERVAL_MS = 30_000;
 
+// Apple Home shows an outlet's power on its tile and settings only when the
+// outlet is a part of a bridged device, not when it is the bridged device itself.
+export const OUTLET_PART_ID = 'outlet';
+
 /** Converts OCPP telemetry (W, V, A) to Matter ElectricalPowerMeasurement units (mW, mV, mA). */
 export function toMatterPowerMeasurement(telemetry: ChargerTelemetry): PowerMeasurement {
   const measurement: PowerMeasurement = {};
@@ -29,7 +33,7 @@ export function toMatterEnergy(energyKWh: number): number {
 }
 
 export function matterChargerUuid(matter: MatterAPI, chargerId: string): string {
-  return matter.uuid.generate(`${chargerId}:matter`);
+  return matter.uuid.generate(`${chargerId}:composed`);
 }
 
 export class ChargerMatterOutlet {
@@ -61,26 +65,31 @@ export class ChargerMatterOutlet {
     this.accessory = {
       UUID: matterChargerUuid(matter, chargerId),
       displayName,
-      deviceType: matter.deviceTypes.OnOffOutlet,
+      deviceType: matter.deviceTypes.BridgedNode,
       serialNumber: chargerId,
       manufacturer: 'ChargeCore',
       model: 'WebSocket EV Wall Charger',
       firmwareRevision: '1.0',
       context: { chargerId, ...(this.lastSeen ? { lastSeen: this.lastSeen } : {}) },
-      clusters: {
-        onOff: { onOff: false },
-        // null means "no measurement available"; declaring the attributes is
-        // what makes Homebridge compose the AC power and imported cumulative
-        // energy features onto the outlet endpoint.
-        electricalPowerMeasurement: { activePower: null, voltage: null, activeCurrent: null },
-        electricalEnergyMeasurement: { cumulativeEnergyImported: null },
-      },
-      handlers: {
-        onOff: {
-          on: () => handleOnOff(true),
-          off: () => handleOnOff(false),
+      parts: [{
+        id: OUTLET_PART_ID,
+        displayName,
+        deviceType: matter.deviceTypes.OnOffOutlet,
+        clusters: {
+          onOff: { onOff: false },
+          // null means "no measurement available"; declaring the attributes is
+          // what makes Homebridge compose the AC power and imported cumulative
+          // energy features onto the outlet endpoint.
+          electricalPowerMeasurement: { activePower: null, voltage: null, activeCurrent: null },
+          electricalEnergyMeasurement: { cumulativeEnergyImported: null },
         },
-      },
+        handlers: {
+          onOff: {
+            on: () => handleOnOff(true),
+            off: () => handleOnOff(false),
+          },
+        },
+      }],
     };
   }
 
@@ -109,11 +118,11 @@ export class ChargerMatterOutlet {
 
     if (telemetry.charging !== undefined) {
       this.charging = telemetry.charging;
-      this.setState('onOff', { onOff: telemetry.charging });
+      this.setOutletState('onOff', { onOff: telemetry.charging });
     }
 
     const power = toMatterPowerMeasurement(telemetry);
-    if (Object.keys(power).length > 0) this.setState('electricalPowerMeasurement', power);
+    if (Object.keys(power).length > 0) this.setOutletState('electricalPowerMeasurement', power);
 
     if (telemetry.energyKWh !== undefined) {
       const energy = toMatterEnergy(telemetry.energyKWh);
@@ -121,13 +130,14 @@ export class ChargerMatterOutlet {
       if (energy !== this.reportedEnergy && (this.reportedEnergy === undefined || due)) {
         this.reportedEnergy = energy;
         this.energyReportedAt = telemetry.receivedAt;
-        this.setState('electricalEnergyMeasurement', { cumulativeEnergyImported: { energy } });
+        this.setOutletState('electricalEnergyMeasurement', { cumulativeEnergyImported: { energy } });
       }
     }
   }
 
   rename(displayName: string): void {
     this.accessory.displayName = displayName;
+    for (const part of this.accessory.parts ?? []) part.displayName = displayName;
     this.whenRegistered('rename', () => this.matter.updatePlatformAccessories([this.accessory]));
   }
 
@@ -139,14 +149,18 @@ export class ChargerMatterOutlet {
     this.online = false;
     this.charging = undefined;
     this.setState('bridgedDeviceBasicInformation', { reachable: false });
-    this.setState('electricalPowerMeasurement', { activePower: null, voltage: null, activeCurrent: null });
+    this.setOutletState('electricalPowerMeasurement', { activePower: null, voltage: null, activeCurrent: null });
   }
 
-  private setState(cluster: string, attributes: Record<string, unknown>): void {
+  private setState(cluster: string, attributes: Record<string, unknown>, partId?: string): void {
     this.whenRegistered(
       `update ${cluster}`,
-      () => this.matter.updateAccessoryState(this.accessory.UUID, cluster, attributes),
+      () => this.matter.updateAccessoryState(this.accessory.UUID, cluster, attributes, partId),
     );
+  }
+
+  private setOutletState(cluster: string, attributes: Record<string, unknown>): void {
+    this.setState(cluster, attributes, OUTLET_PART_ID);
   }
 
   private whenRegistered(action: string, run: () => Promise<void>): void {

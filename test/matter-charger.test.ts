@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ChargerMatterOutlet,
   ENERGY_REPORT_INTERVAL_MS,
+  OUTLET_PART_ID,
   toMatterEnergy,
   toMatterPowerMeasurement,
 } from '../src/matter-charger.js';
@@ -17,7 +18,7 @@ function telemetry(overrides: Partial<ChargerTelemetry> = {}): ChargerTelemetry 
 function createOutlet(setCharging = vi.fn(async () => {})) {
   const matter = createMatterApi();
   const log = createLogger();
-  const outlet = new ChargerMatterOutlet(asMatterApi(matter), log, 'garage', 'chargecore', setCharging);
+  const outlet = new ChargerMatterOutlet(asMatterApi(matter), log, 'garage', 'Chargecore', setCharging);
   return { matter, log, outlet, setCharging };
 }
 
@@ -48,29 +49,33 @@ describe('Matter unit conversion', () => {
 });
 
 describe('ChargerMatterOutlet', () => {
-  it('registers an on/off outlet that declares power and imported energy measurement', async () => {
+  it('registers a bridged device holding a metered on/off outlet part', async () => {
     const { matter, outlet } = createOutlet();
     await outlet.register();
 
     expect(matter.registerPlatformAccessories).toHaveBeenCalledWith(PLUGIN_NAME, PLATFORM_NAME, [outlet.accessory]);
     expect(outlet.accessory).toMatchObject({
-      UUID: matter.uuid.generate('garage:matter'),
-      displayName: 'chargecore',
-      deviceType: deviceTypes.OnOffOutlet,
+      UUID: matter.uuid.generate('garage:composed'),
+      displayName: 'Chargecore',
+      deviceType: deviceTypes.BridgedNode,
       serialNumber: 'garage',
       manufacturer: 'ChargeCore',
       context: { chargerId: 'garage' },
-      clusters: {
-        onOff: { onOff: false },
-        electricalPowerMeasurement: { activePower: null, voltage: null, activeCurrent: null },
-        electricalEnergyMeasurement: { cumulativeEnergyImported: null },
-      },
+      parts: [{
+        id: OUTLET_PART_ID,
+        deviceType: deviceTypes.OnOffOutlet,
+        clusters: {
+          onOff: { onOff: false },
+          electricalPowerMeasurement: { activePower: null, voltage: null, activeCurrent: null },
+          electricalEnergyMeasurement: { cumulativeEnergyImported: null },
+        },
+      }],
     });
   });
 
   it('forwards Matter on/off commands to the charger', async () => {
     const { outlet, setCharging } = createOutlet();
-    const handlers = outlet.accessory.handlers?.onOff;
+    const handlers = outlet.accessory.parts?.[0]?.handlers?.onOff;
 
     await handlers?.on?.(undefined as never, undefined as never);
     await handlers?.off?.(undefined as never, undefined as never);
@@ -82,7 +87,7 @@ describe('ChargerMatterOutlet', () => {
     const { outlet, setCharging } = createOutlet();
     await outlet.register();
     outlet.update(telemetry({ charging: true }));
-    await outlet.accessory.handlers?.onOff?.on?.(undefined as never, undefined as never);
+    await outlet.accessory.parts?.[0]?.handlers?.onOff?.on?.(undefined as never, undefined as never);
     expect(setCharging).not.toHaveBeenCalled();
   });
 
@@ -94,15 +99,15 @@ describe('ChargerMatterOutlet', () => {
     await flush();
 
     const uuid = outlet.accessory.UUID;
-    expect(matter.updateAccessoryState).toHaveBeenCalledWith(uuid, 'onOff', { onOff: true });
+    expect(matter.updateAccessoryState).toHaveBeenCalledWith(uuid, 'onOff', { onOff: true }, OUTLET_PART_ID);
     expect(matter.updateAccessoryState).toHaveBeenCalledWith(uuid, 'electricalPowerMeasurement', {
       activePower: 7_360_000,
       voltage: 230_000,
       activeCurrent: 32_000,
-    });
+    }, OUTLET_PART_ID);
     expect(matter.updateAccessoryState).toHaveBeenCalledWith(uuid, 'electricalEnergyMeasurement', {
       cumulativeEnergyImported: { energy: 4_200_000 },
-    });
+    }, OUTLET_PART_ID);
   });
 
   it('queues telemetry received before registration completes', async () => {
