@@ -2,7 +2,7 @@
     "pluginAlias": "ChargeCore",
     "pluginType": "platform",
     "singular": true,
-    "headerDisplay": "ChargeCore accepts OCPP 1.6 JSON charger connections and exposes each charger as a HomeKit outlet. Restrict network access to the listening port.",
+    "headerDisplay": "ChargeCore accepts OCPP 1.6 JSON charger connections and exposes each charger as a metered Matter outlet. Enable Matter on this bridge. Restrict network access to the listening port.",
     "footerDisplay": "Configure the charger with `ws://HOME_BRIDGE_HOST:PORT/chargecore` and no trailing slash. It appends `/CHARGEBOX_ID` when connecting. The base path is fixed and cannot be changed. Use `wss://` when TLS is configured.",
     "schema": {
         "type": "object",
@@ -95,12 +95,6 @@
                     "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
                 },
                 "description": "Optional allow-list. If empty, any charger id is accepted. This is an identifier filter, not authentication."
-            },
-            "exposeVehicleSensor": {
-                "title": "Expose Vehicle Sensor",
-                "type": "boolean",
-                "default": true,
-                "description": "Adds a contact sensor that indicates whether a vehicle is plugged in."
             },
             "autoStartOnConnect": {
                 "title": "Start Charging When Vehicle Connects",

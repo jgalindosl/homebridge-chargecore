@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import * as hap from '@homebridge/hap-nodejs';
-import { clusters, deviceTypes, MatterStatus, type API, type Logger, type MatterAPI, type MatterAccessory } from 'homebridge';
+import { deviceTypes, type API, type Logger, type MatterAPI, type MatterAccessory } from 'homebridge';
 import { vi } from 'vitest';
 
 export function createLogger(): Logger {
@@ -18,8 +18,6 @@ export function createMatterApi() {
   return {
     uuid: hap.uuid,
     deviceTypes,
-    types: clusters,
-    status: MatterStatus,
     registerPlatformAccessories: vi.fn<PlatformAccessoriesCall>(async () => {}),
     updatePlatformAccessories: vi.fn<(accessories: MatterAccessory[]) => Promise<void>>(async () => {}),
     unregisterPlatformAccessories: vi.fn<PlatformAccessoriesCall>(async () => {}),
@@ -35,45 +33,9 @@ export function asMatterApi(matter: FakeMatterApi): MatterAPI {
   return matter as unknown as MatterAPI;
 }
 
-/** Minimal PlatformAccessory backed by a real HAP accessory. */
-export class FakePlatformAccessory {
-  context: Record<string, unknown> = {};
-  private readonly hapAccessory: hap.Accessory;
-
-  constructor(public displayName: string, public readonly UUID: string) {
-    this.hapAccessory = new hap.Accessory(displayName, UUID);
-  }
-
-  get services(): hap.Service[] {
-    return this.hapAccessory.services;
-  }
-
-  getService(type: typeof hap.Service): hap.Service | undefined {
-    return this.hapAccessory.getService(type as never);
-  }
-
-  getServiceById(type: typeof hap.Service, subtype: string): hap.Service | undefined {
-    return this.hapAccessory.getServiceById(type as never, subtype);
-  }
-
-  addService(type: typeof hap.Service, ...args: unknown[]): hap.Service {
-    return this.hapAccessory.addService(type as never, ...(args as []));
-  }
-
-  removeService(service: hap.Service): void {
-    this.hapAccessory.removeService(service);
-  }
-
-  updateDisplayName(name: string): void {
-    this.displayName = name;
-  }
-}
-
 export function createApi(matter?: FakeMatterApi) {
   const emitter = new EventEmitter();
   const api = Object.assign(emitter, {
-    hap,
-    platformAccessory: FakePlatformAccessory,
     matter,
     isMatterEnabled: () => matter !== undefined,
     registerPlatformAccessories: vi.fn(),

@@ -6,18 +6,15 @@ import type {
   MatterAccessory,
   PlatformAccessory,
 } from 'homebridge';
-import { ChargerAccessory } from './charger-accessory.js';
-import { ChargerMatterEvse, matterChargerUuid } from './matter-charger.js';
+import { ChargerMatterOutlet, matterChargerUuid } from './matter-charger.js';
 import { ChargeCoreWssServer } from './wss-server.js';
 import { DEVICE_NAME, PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
 import type { ChargeCoreConfig, ChargerContext, ChargerTelemetry } from './types.js';
 
 export class ChargeCorePlatform implements DynamicPlatformPlugin {
-  private readonly cachedAccessories = new Map<string, PlatformAccessory<ChargerContext>>();
-  private readonly handlers = new Map<string, ChargerAccessory>();
-  private readonly cachedMatterAccessories = new Map<string, MatterAccessory>();
+  private readonly cachedChargers = new Map<string, { displayName: string; outlet?: MatterAccessory }>();
   private readonly invalidMatterAccessories: MatterAccessory[] = [];
-  private readonly matterChargers = new Map<string, ChargerMatterEvse>();
+  private readonly matterChargers = new Map<string, ChargerMatterOutlet>();
   private readonly server: ChargeCoreWssServer;
   private staleTimer?: NodeJS.Timeout;
 
@@ -42,35 +39,28 @@ export class ChargeCorePlatform implements DynamicPlatformPlugin {
   }
 
   configureAccessory(accessory: PlatformAccessory): void {
-    const typedAccessory = accessory as PlatformAccessory<ChargerContext>;
-    const chargerId = typedAccessory.context.chargerId;
-    if (!chargerId) {
-      this.log.warn(`Removing cached ChargeCore accessory without a charger id: ${accessory.displayName}`);
-      this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
-      return;
+    // Retire HAP accessories from dual-transport releases.
+    const chargerId = accessory.context.chargerId;
+    if (chargerId && !this.cachedChargers.has(chargerId)) {
+      this.cachedChargers.set(chargerId, { displayName: DEVICE_NAME });
     }
-    this.cachedAccessories.set(chargerId, typedAccessory);
+    this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
   }
 
   configureMatterAccessory(accessory: MatterAccessory): void {
     const chargerId = (accessory.context as Partial<ChargerContext>).chargerId;
-    // Chargers were on/off outlets before Homebridge had an EV charger type;
-    // those cached outlets have a different UUID and are removed.
-    const current = chargerId && this.api.matter && accessory.UUID === matterChargerUuid(this.api.matter, chargerId);
-    if (current) this.cachedMatterAccessories.set(chargerId, accessory);
-    else this.invalidMatterAccessories.push(accessory);
+    if (chargerId && this.api.matter && accessory.UUID === matterChargerUuid(this.api.matter, chargerId)) {
+      this.cachedChargers.set(chargerId, { displayName: accessory.displayName, outlet: accessory });
+      return;
+    }
+    // Replace cached EVSE endpoints even before their chargers reconnect.
+    if (chargerId && !this.cachedChargers.get(chargerId)?.outlet) {
+      this.cachedChargers.set(chargerId, { displayName: accessory.displayName });
+    }
+    this.invalidMatterAccessories.push(accessory);
   }
 
   private async start(): Promise<void> {
-    for (const [chargerId, accessory] of this.cachedAccessories) {
-      const handler = this.createHandler(accessory);
-      this.handlers.set(chargerId, handler);
-      if (accessory.displayName !== DEVICE_NAME) {
-        handler.rename(DEVICE_NAME);
-        this.api.updatePlatformAccessories([accessory]);
-        this.log.info(`Renamed HomeKit accessory for charger ${chargerId} to ${DEVICE_NAME}`);
-      }
-    }
     try {
       await this.startMatter();
     } catch (error) {
@@ -94,9 +84,7 @@ export class ChargeCorePlatform implements DynamicPlatformPlugin {
   private async startMatter(): Promise<void> {
     const matter = this.matter;
     if (!matter) {
-      if (this.cachedMatterAccessories.size > 0) {
-        this.log.warn('Matter is not enabled for this bridge; ChargeCore Matter chargers will not be updated.');
-      }
+      this.log.warn('Enable Matter on the ChargeCore bridge to expose charger outlets. OCPP will continue running.');
       return;
     }
 
@@ -109,27 +97,22 @@ export class ChargeCorePlatform implements DynamicPlatformPlugin {
       }
     }
 
-    const chargerIds = new Set([...this.cachedAccessories.keys(), ...this.cachedMatterAccessories.keys()]);
-    await Promise.all([...chargerIds].map(chargerId => {
-      const displayName = this.cachedAccessories.get(chargerId)?.displayName
-        ?? this.cachedMatterAccessories.get(chargerId)?.displayName
-        ?? DEVICE_NAME;
-      return this.addMatterCharger(matter, chargerId, displayName);
-    }));
+    await Promise.all([...this.cachedChargers].map(([chargerId, { displayName, outlet }]) =>
+      this.addMatterCharger(matter, chargerId, displayName, outlet)));
+    this.cachedChargers.clear();
   }
 
-  private addMatterCharger(matter: MatterAPI, chargerId: string, displayName: string): Promise<void> {
-    const charger = new ChargerMatterEvse(
+  private addMatterCharger(matter: MatterAPI, chargerId: string, displayName: string, cached?: MatterAccessory): Promise<void> {
+    const charger = new ChargerMatterOutlet(
       matter,
       this.log,
       chargerId,
       displayName,
       (id, charging) => this.server.setCharging(id, charging),
-      this.config.autoStartOnConnect ?? false,
-      this.cachedMatterAccessories.get(chargerId),
+      cached,
     );
     this.matterChargers.set(chargerId, charger);
-    return charger.register();
+    return charger.register(this.cachedChargers.has(chargerId));
   }
 
   /** Logs with the stack so a failure shows up in the Homebridge log instead of ending the bridge silently. */
@@ -147,49 +130,22 @@ export class ChargeCorePlatform implements DynamicPlatformPlugin {
   }
 
   private handleTelemetry(telemetry: ChargerTelemetry): void {
-    let accessory = this.cachedAccessories.get(telemetry.chargerId);
     const displayName = telemetry.name?.trim().slice(0, 64) || `EV Charger ${telemetry.chargerId}`;
-    if (!accessory) {
-      const uuid = this.api.hap.uuid.generate(`${PLUGIN_NAME}:${telemetry.chargerId}`);
-      accessory = new this.api.platformAccessory<ChargerContext>(displayName, uuid);
-      accessory.context.chargerId = telemetry.chargerId;
-      this.cachedAccessories.set(telemetry.chargerId, accessory);
-      this.handlers.set(telemetry.chargerId, this.createHandler(accessory));
-      this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
-      this.log.info(`Added HomeKit accessory for charger ${telemetry.chargerId}`);
-    } else if (accessory.displayName !== displayName) {
-      this.handlers.get(telemetry.chargerId)?.rename(displayName);
-      this.api.updatePlatformAccessories([accessory]);
-      this.log.info(`Renamed HomeKit accessory for charger ${telemetry.chargerId} to ${displayName}`);
-    }
-    this.handlers.get(telemetry.chargerId)?.update(telemetry);
-
     const matter = this.matter;
     if (!matter) return;
     const charger = this.matterChargers.get(telemetry.chargerId);
     if (!charger) {
       void this.addMatterCharger(matter, telemetry.chargerId, displayName);
-      this.log.info(`Added Matter EV charger for charger ${telemetry.chargerId}`);
+      this.log.info(`Added Matter outlet for charger ${telemetry.chargerId}`);
     } else if (charger.accessory.displayName !== displayName) {
       charger.rename(displayName);
     }
     this.matterChargers.get(telemetry.chargerId)?.update(telemetry);
   }
 
-  private createHandler(accessory: PlatformAccessory<ChargerContext>): ChargerAccessory {
-    return new ChargerAccessory(
-      this.api,
-      this.log,
-      accessory,
-      (chargerId, charging) => this.server.setCharging(chargerId, charging),
-      this.config.exposeVehicleSensor ?? true,
-    );
-  }
-
   private markStaleChargers(): void {
     const offlineAfterMs = (this.config.offlineAfterSeconds ?? 90) * 1_000;
     const now = Date.now();
-    for (const handler of this.handlers.values()) handler.markOfflineIfStale(now, offlineAfterMs);
     for (const charger of this.matterChargers.values()) charger.markOfflineIfStale(now, offlineAfterMs);
   }
 }

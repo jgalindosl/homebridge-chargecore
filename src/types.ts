@@ -25,7 +25,6 @@ export interface ChargeCoreConfig extends PlatformConfig {
   logWebSocketTraffic?: boolean;
   commandAckTimeoutSeconds?: number;
   allowedChargerIds?: string[];
-  exposeVehicleSensor?: boolean;
   autoStartOnConnect?: boolean;
 }
 

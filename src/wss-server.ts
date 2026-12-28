@@ -35,7 +35,7 @@ interface ClientState {
 
 type JsonObject = Record<string, unknown>;
 
-// idTag presented to the charger for sessions started from HomeKit or Matter (OCPP max 20 chars).
+// idTag presented to the charger for sessions started from Matter (OCPP max 20 chars).
 const REMOTE_ID_TAG = 'homebridge';
 class OcppMessageError extends Error {}
 
